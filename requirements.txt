@@ -1,0 +1,6 @@
+scikit-learn
+pandas
+numpy
+fpdf2
+fastapi
+uvicorn

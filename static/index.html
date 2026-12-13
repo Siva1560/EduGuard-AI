@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EduGuard AI</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Outfit:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="site">
+  <header class="top">
+    <a class="logo" href="#home">🎓 EduGuard <em>AI</em></a>
+    <nav class="links"><a href="#home">Home</a><a href="#features">Features</a><a href="#about">About</a><a href="#contact">Contact</a></nav>
+    <button class="cta" data-login>Sign in</button>
+  </header>
+  <section id="home" class="hero">
+    <div>
+      <p class="kicker">Student early warning system</p>
+      <h1>Spot the struggle <i>before</i> it becomes a dropout.</h1>
+      <p class="lead">EduGuard AI reads semester results, explains who may need support and suggests what to do next.</p>
+      <div class="actions"><button class="cta" data-login>Open the dashboard</button><a class="outline" href="#features">See features</a></div>
+    </div>
+    <div class="beacon" aria-hidden="true"><i></i><i></i><i></i><b>🎓</b>
+      <span class="chip c1">Low risk</span><span class="chip c2">Needs a mentor</span><span class="chip c3">Act this week</span></div>
+  </section>
+  <section class="stats">
+    <div><b>4,424</b>real student records</div><div><b>80%</b>of dropouts flagged in testing</div><div><b>3</b>models compared</div>
+  </section>
+  <section id="features" class="block"><p class="kicker">Features</p><h2>From signal to support</h2><div class="grid"><article class="feat"><span>📡</span><h3>Early warning</h3><p>Flags students whose results suggest dropout risk.</p></article><article class="feat"><span>🔍</span><h3>Clear reasons</h3><p>Shows which factors raise or lower each score.</p></article><article class="feat"><span>🧭</span><h3>4-week plan</h3><p>Turns the biggest risks into weekly actions.</p></article><article class="feat"><span>🎛</span><h3>What-if simulator</h3><p>See how the estimate shifts when results change.</p></article><article class="feat"><span>💬</span><h3>Mentor chat</h3><p>Quick answers on risk, exams, fees and time.</p></article><article class="feat"><span>🎤</span><h3>Mock interview</h3><p>Practise answers and see the points you missed.</p></article><article class="feat"><span>🤝</span><h3>Mentor follow-ups</h3><p>Record actions and review dates.</p></article><article class="feat"><span>📄</span><h3>PDF reports</h3><p>One-page summary for each student.</p></article></div></section>
+  <section id="about" class="block about">
+    <div><p class="kicker">About</p><h2>A flag should start a conversation</h2>
+      <p>EduGuard AI was built for SVC Buildathon 2026. It helps teachers notice students who may need help, and helps students see what to work on.</p>
+      <p>It learns from a public dataset (UCI #697) from one institution. It does not use gender, nationality or family background. Its estimates support people and never decide for them.</p></div>
+    <ol class="steps"><li><b>Upload</b> class results</li><li><b>Understand</b> each risk score</li><li><b>Act</b> with a plan and a mentor</li></ol>
+  </section>
+  <section id="contact" class="block contact">
+    <div><p class="kicker">Contact</p><h2>Talk to us</h2><p>Questions or feedback? Send a message and a teacher will see it in the dashboard.</p></div>
+    <form id="contactForm" class="stack">
+      <label>Name<input name="name" required maxlength="80"></label>
+      <label>Email<input name="email" type="email" required maxlength="120"></label>
+      <label>Message<textarea name="message" rows="4" required maxlength="1000"></textarea></label>
+      <button class="cta">Send message</button>
+    </form>
+  </section>
+  <footer><div><span class="logo">🎓 EduGuard <em>AI</em></span><p>Early warning and guidance for student success.</p></div>
+    <nav><a href="#features">Features</a><a href="#about">About</a><a href="#contact">Contact</a></nav>
+    <small>SVC Buildathon 2026 · Data: UCI #697, CC BY 4.0</small></footer>
+</div>
+<div id="login" hidden>
+  <form id="loginForm">
+    <button type="button" id="closeLogin" aria-label="Close">✕</button>
+    <h2>Welcome back</h2><p class="muted">Teachers and students sign in here</p>
+    <label>Username<input id="user" autocomplete="username" required></label>
+    <label>Password<input id="pass" type="password" autocomplete="current-password" required></label>
+    <label class="show"><input type="checkbox" id="showPass"> Show password</label>
+    <button class="cta">Sign in</button>
+    <p id="loginError" class="error" role="alert"></p>
+  </form>
+</div>
+<div id="app" hidden>
+  <aside>
+    <div class="logo">🎓 EduGuard AI</div>
+    <nav id="nav"></nav>
+    <label class="upload">⬆ Upload class CSV<input id="csv" type="file" accept=".csv" hidden></label>
+    <button id="logout" class="ghost">Sign out</button>
+    <small>Data: UCI #697, CC BY 4.0.</small>
+  </aside>
+  <main><h1 id="title"></h1><div id="view"></div></main>
+</div>
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
