@@ -30,7 +30,7 @@ FEATURES = {
     "scholarship": ("Scholarship holder (1 = yes)", 0.0, 1.0, 0.0),
 }
 COLS = list(FEATURES)
-FLAG = 0.3  # Medium or High risk counts as flagged
+FLAG = 0.5  # Medium or High risk counts as flagged
 MONEY = ["tuition_paid", "debtor", "scholarship"]
 DATA = Path(__file__).with_name("data") / "data.csv"
 

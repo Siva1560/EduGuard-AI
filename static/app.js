@@ -84,10 +84,15 @@ const views = {
     if (role === "teacher") api("code/" + encodeURIComponent(s.student)).then(r => {
       if ($("#code")) $("#code").textContent = `Student login: ${s.student} / ${r.code}`;
     });
-    $("#pdf").onclick = async () => {
+        $("#pdf").onclick = async () => {
+      const blob = await api("report/" + encodeURIComponent(s.student), values(s));
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(await api("report/" + encodeURIComponent(s.student), values(s)));
-      link.download = "report.pdf"; link.click(); URL.revokeObjectURL(link.href);
+      link.href = URL.createObjectURL(blob);
+      link.download = "report-" + s.student + ".pdf";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     };
   },
   "What-if simulator"() {
