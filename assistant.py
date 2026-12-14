@@ -44,8 +44,10 @@ def reply(bundle, message, row):
     why = core.explain(bundle, row)
     if intent == "why":
         top = [core.FEATURES[c][0] for c, v in why.items() if v > 0.1][:3]
-        return ("The biggest factors are: " + "; ".join(top) + ".") if top else \
+        text = ("The biggest factors are: " + "; ".join(top) + ".") if top else \
             "No factor stands out compared with a typical student."
+        flags = core.rule_flags(row)
+        return text + (" Simple checks also found: " + "; ".join(flags) + "." if flags else "")
     if intent == "plan":
         plan = core.study_plan(bundle, row)
         return " | ".join(f"{w}: {a}" for w, a in plan) if plan else "Keep your current routine."

@@ -84,3 +84,6 @@ nav button{padding:8px 14px}aside{overflow-y:auto}
 button.person{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--bg);color:var(--ink);margin-bottom:10px;font-weight:400}
 .person i{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--night);color:var(--sun);font-style:normal;font-weight:700}
 .person>span:nth-child(2){flex:1}.person small{display:block}button.person:hover{transform:translateX(8px)}
+
+.tag{padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#fde7e8;color:#b4232c}.tag.good{background:#dff3e8;color:#0f6e4a}
+button.ghost2{background:transparent;border:1px solid #ffffff88;box-shadow:none}

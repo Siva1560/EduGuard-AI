@@ -1,4 +1,5 @@
 """ML and business logic for EduGuard AI. Trained on real, anonymised data (UCI dataset 697)."""
+import os
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -30,9 +31,10 @@ FEATURES = {
     "scholarship": ("Scholarship holder (1 = yes)", 0.0, 1.0, 0.0),
 }
 COLS = list(FEATURES)
-FLAG = 0.5  # Medium or High risk counts as flagged
+FLAG = 0.3  # Medium or High risk counts as flagged
 MONEY = ["tuition_paid", "debtor", "scholarship"]
 DATA = Path(__file__).with_name("data") / "data.csv"
+DB = os.getenv("DB_PATH") or "eduguard.db"
 
 # dataset column -> our column. Gender, nationality, family background etc. are left out on purpose.
 SOURCE = {
@@ -125,8 +127,21 @@ def train():
         checks.append({"Inputs used": label, "Test ROC AUC": round(roc_auc_score(y_te, p), 3),
                        "Recall": round(recall_score(y_te, p >= FLAG), 3),
                        "Precision": round(precision_score(y_te, p >= FLAG), 3)})
+    p = fitted[best].predict_proba(x_te)[:, 1]
+    flag = p >= FLAG
+    groups = []  # does the model work equally well for younger and older students?
+    for label, mask in [("Under 21", x_te.age < 21), ("21 to 29", (x_te.age >= 21) & (x_te.age < 30)),
+                        ("30 or over", x_te.age >= 30)]:
+        m = mask.values
+        groups.append({"Age group": label, "Students": int(m.sum()),
+                       "Share flagged": round(float(flag[m].mean()), 3),
+                       "Recall": round(recall_score(y_te[m], flag[m], zero_division=0), 3),
+                       "Precision": round(precision_score(y_te[m], flag[m], zero_division=0), 3)})
+    row = table[table.Model == best].iloc[0]
+    summary = {"records": int(len(x_tr) + len(x_te)), "recall": float(row.Recall),
+               "precision": float(row.Precision), "auc": float(row["Test ROC AUC"])}
     return {"model": fitted[best], "name": best, "table": table, "matrix": matrix,
-            "checks": checks, "typical": x_tr.median()}
+            "checks": checks, "groups": groups, "summary": summary, "typical": x_tr.median()}
 
 
 def check_csv(df):
@@ -182,6 +197,58 @@ def careers(row):
     return pd.Series(scores).sort_values(ascending=False).head(3)
 
 
+def rule_flags(row):
+    """Plain, checkable rules that work without the model. Each one is a reason a mentor can verify."""
+    flags = []
+    s1e, s1a, s2e, s2a = row["sem1_enrolled"], row["sem1_approved"], row["sem2_enrolled"], row["sem2_approved"]
+    r1 = s1a / s1e if s1e else None
+    r2 = s2a / s2e if s2e else None
+    if s2e == 0:
+        flags.append("Not enrolled in any units in semester 2")
+    elif r2 < 0.5:
+        flags.append(f"Passed only {s2a:g} of {s2e:g} units in semester 2")
+    if r1 is not None and r1 < 0.5:
+        flags.append(f"Passed only {s1a:g} of {s1e:g} units in semester 1")
+    if r2 is not None and s2a > 0 and row["sem2_grade"] < 10:
+        flags.append("Semester 2 average grade is below the pass mark (10)")
+    if r1 is not None and r2 is not None and r1 - r2 >= 0.3:
+        flags.append("Pass rate fell by 30 points or more since semester 1")
+    if row["tuition_paid"] == 0:
+        flags.append("Tuition fees are not up to date")
+    if row["debtor"] == 1:
+        flags.append("Has an outstanding debt")
+    return flags
+
+
+def trend(row):
+    if row["sem2_enrolled"] == 0:
+        return "No semester 2 units"
+    d = row["sem2_grade"] - row["sem1_grade"]
+    return "Improving" if d >= 1 else "Declining" if d <= -1 else "Steady"
+
+
+def agreement(model_level, n_flags):
+    """Model and rules are two independent opinions. Disagreement is when a human should look closest."""
+    model, rules = model_level != "Low", n_flags >= 2
+    if model and rules:
+        return "Model and rules agree: review soon"
+    if model:
+        return "Model flags, rules do not: talk to the student"
+    if rules:
+        return "Rules flag, model does not: worth a look"
+    return "No concern from either"
+
+
+def change(now, before):
+    """Compare this upload with the previous one for one student."""
+    if before is None:
+        return ""
+    if before["risk_level"] == "Low" and now["risk_level"] != "Low":
+        return "New flag"
+    d = now["risk_percent"] - before["risk_percent"]
+    return "Rising" if d >= 10 else "Falling" if d <= -10 else ""
+
+
 def pdf_report(bundle, student, row):
     r = predict(bundle, pd.DataFrame([row])).iloc[0]
     clean = lambda s: str(s).encode("latin-1", "replace").decode("latin-1")
@@ -198,6 +265,10 @@ def pdf_report(bundle, student, row):
     line("Inputs", 13, "B")
     for c, (label, *_) in FEATURES.items():
         line(f"{label}: {row[c]:g}")
+    flags = rule_flags(row)
+    line("Rule-based checks", 13, "B")
+    for f in flags or ["No rule triggered"]:
+        line("- " + f)
     line("4-week plan", 13, "B")
     for week, action in study_plan(bundle, row) or [("All weeks", "Keep the current routine")]:
         line(f"{week}: {action}")
@@ -205,46 +276,96 @@ def pdf_report(bundle, student, row):
     return bytes(pdf.output())
 
 
-def _db(path):
-    con = sqlite3.connect(path)
+def _db(path=None):
+    con = sqlite3.connect(path or DB)
     con.execute("CREATE TABLE IF NOT EXISTS followups(id INTEGER PRIMARY KEY, student TEXT, "
                 "mentor TEXT, note TEXT, due TEXT, status TEXT)")
+    if "batch" not in [r[1] for r in con.execute("PRAGMA table_info(followups)")]:
+        con.execute("ALTER TABLE followups ADD COLUMN batch INTEGER DEFAULT 1")
+    con.execute("CREATE TABLE IF NOT EXISTS messages(name TEXT, email TEXT, message TEXT, sent TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS reviews(batch INTEGER, student TEXT, decision TEXT, "
+                "reason TEXT, at TEXT, PRIMARY KEY(batch, student))")
+    con.execute("CREATE TABLE IF NOT EXISTS roster(batch INTEGER, student TEXT, section TEXT, "
+                + ", ".join(f"{c} REAL" for c in COLS) + ")")
     return con
 
 
-def add_followup(student, mentor, note, due, path="eduguard.db"):
+def save_roster(df, path=None):
+    """Store an uploaded class as a new batch. Earlier batches stay for comparison."""
     con = _db(path)
     with con:
-        con.execute("INSERT INTO followups(student,mentor,note,due,status) VALUES(?,?,?,?,'Open')",
-                    (student, mentor, note, str(due)))
+        batch = (con.execute("SELECT MAX(batch) FROM roster").fetchone()[0] or 0) + 1
+        out = df[["student", "section"] + COLS].copy()
+        out.insert(0, "batch", batch)
+        out.to_sql("roster", con, if_exists="append", index=False)
+    con.close()
+    return batch
+
+
+def latest_batch(path=None):
+    con = _db(path)
+    n = con.execute("SELECT MAX(batch) FROM roster").fetchone()[0]
+    con.close()
+    return n
+
+
+def load_roster(batch, path=None):
+    con = _db(path)
+    df = pd.read_sql("SELECT * FROM roster WHERE batch=? ORDER BY rowid", con, params=(batch,))
+    con.close()
+    return df.drop(columns="batch") if len(df) else None
+
+
+def add_followup(student, mentor, note, due, path=None, batch=1):
+    con = _db(path)
+    with con:
+        con.execute("INSERT INTO followups(student,mentor,note,due,status,batch) VALUES(?,?,?,?,'Open',?)",
+                    (student, mentor, note, str(due), batch))
     con.close()
 
 
-def close_followup(fid, path="eduguard.db"):
+def close_followup(fid, path=None):
     con = _db(path)
     with con:
         con.execute("UPDATE followups SET status='Done' WHERE id=?", (int(fid),))
     con.close()
 
 
-def followups(path="eduguard.db"):
+def followups(path=None, batch=None):
     con = _db(path)
-    df = pd.read_sql("SELECT * FROM followups ORDER BY status DESC, due", con)
+    sql, args = "SELECT * FROM followups", ()
+    if batch is not None:
+        sql, args = sql + " WHERE batch=?", (batch,)
+    df = pd.read_sql(sql + " ORDER BY status DESC, due", con, params=args)
     con.close()
     return df
 
 
-def add_message(name, email, message, path="eduguard.db"):
+def set_review(batch, student, decision, reason, path=None):
     con = _db(path)
     with con:
-        con.execute("CREATE TABLE IF NOT EXISTS messages(name TEXT, email TEXT, message TEXT, sent TEXT)")
-        con.execute("INSERT INTO messages VALUES(?,?,?,date('now'))", (name, email, message))
+        con.execute("INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,date('now'))",
+                    (batch, student, decision, reason))
     con.close()
 
 
-def messages(path="eduguard.db"):
+def reviews(batch, path=None):
     con = _db(path)
-    con.execute("CREATE TABLE IF NOT EXISTS messages(name TEXT, email TEXT, message TEXT, sent TEXT)")
+    df = pd.read_sql("SELECT * FROM reviews WHERE batch=?", con, params=(batch,))
+    con.close()
+    return {r.student: {"decision": r.decision, "reason": r.reason, "at": r.at} for r in df.itertuples()}
+
+
+def add_message(name, email, message, path=None):
+    con = _db(path)
+    with con:
+        con.execute("INSERT INTO messages VALUES(?,?,?,date('now'))", (name, email, message))
+        con.execute("DELETE FROM messages WHERE rowid NOT IN (SELECT rowid FROM messages ORDER BY rowid DESC LIMIT 500)")
+    con.close()
+
+
+def messages(path=None):
+    con = _db(path)
     df = pd.read_sql("SELECT * FROM messages ORDER BY rowid DESC", con)
     con.close()
     return df

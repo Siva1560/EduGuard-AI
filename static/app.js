@@ -18,7 +18,7 @@ async function api(path, body, raw) {
     if (!(res.status === 401 && path === "me")) toast(msg);
     throw new Error(msg);
   }
-  return res.headers.get("content-type").includes("pdf") ? res.blob() : res.json();
+  return /pdf|csv/.test(res.headers.get("content-type")) ? res.blob() : res.json();
 }
 function showHome() { $("#app").hidden = true; $("#site").hidden = false; }
 function showLogin() { showHome(); $("#login").hidden = false; $("#user").focus(); }
@@ -31,6 +31,13 @@ async function start() {
   window.scrollTo(0, 0);
   draw();
 }
+async function refresh() { students = (await api("me")).students; draw(); }
+async function save(blob, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob); link.download = name; link.click(); URL.revokeObjectURL(link.href);
+}
+const tag = c => c ? `<span class="tag ${c === "Falling" ? "good" : "warn"}">${c}</span>` : "";
+const decided = r => r ? `<span class="tag ${r.decision === "Confirmed" ? "warn" : "good"}">${r.decision}</span>` : "";
 const badge = l => `<span class="badge ${l}">${l}</span>`;
 const bar = (label, pct, text, cls = "") =>
   `<div class="row"><span>${esc(label)}</span><div class="track"><i class="${cls}" style="width:${pct}%"></i></div><span>${text}</span></div>`;
@@ -47,8 +54,9 @@ const views = {
     const sections = [...new Set(students.map(s => s.section))].sort();
     const high = count("High"), med = count("Medium"), low = count("Low"), n = students.length || 1;
     const top = students.filter(s => s.risk_level !== "Low").slice(0, 3);
+    const changes = students.filter(s => s.change === "New flag" || s.change === "Rising");
     $("#view").innerHTML = `<div class="banner"><div><h2>Welcome, teacher 👋</h2><p>${high + med} of ${students.length} students may need support.</p></div>
-      <button id="review">Review the top student →</button></div>
+      <span><button id="review">Review the top student →</button> <button id="export" class="ghost2">Download class CSV</button></span></div>
       <div class="cards stat">${[["👥", "Students", students.length, "all"], ["🚨", "High risk", high, "h"], ["⚠️", "Medium risk", med, "m"], ["✅", "Low risk", low, "l"]]
       .map(([i, t, v, c]) => `<div class="card ${c}"><span>${i}</span>${t}<b class="big">${v}</b></div>`).join("")}</div>
       <div class="two"><div class="card center"><h3>Class risk mix</h3>
@@ -56,6 +64,9 @@ const views = {
         <p><span class="badge High">High ${high}</span> <span class="badge Medium">Medium ${med}</span> <span class="badge Low">Low ${low}</span></p></div>
       <div class="card"><h3>Priority students</h3>${top.map(s => `<button class="person" data-go="${students.indexOf(s)}"><i>${esc(s.student.slice(-2))}</i>
         <span><b>${esc(s.student)}</b><small>Section ${esc(s.section)} · ${s.sem2_approved}/${s.sem2_enrolled} units passed</small></span>${badge(s.risk_level)}</button>`).join("") || "Nobody is flagged."}</div></div>
+      <div class="card"><h3>Changed since the last upload</h3>${changes.map(s => `<button class="person" data-go="${students.indexOf(s)}"><i>${esc(s.student.slice(-2))}</i>
+        <span><b>${esc(s.student)}</b><small>${s.risk_percent}% risk now</small></span>${tag(s.change)}</button>`).join("") ||
+        "<p class='muted'>Nothing new. Upload next semester's results and students who newly cross into Medium or High risk, or whose risk jumps by 10+ points, appear here.</p>"}</div>
       <div class="card"><h3>Students flagged by section</h3>${sections.map(sec => {
         const all = students.filter(s => s.section === sec), f = all.filter(s => s.risk_level !== "Low").length;
         return bar("Section " + sec, 100 * f / all.length, `${f}/${all.length}`);
@@ -63,14 +74,15 @@ const views = {
       <div class="card"><h3>Who needs help first</h3><input id="search" placeholder="Search by student name"><div id="list"></div></div>`;
     const list = () => {
       const q = $("#search").value.toLowerCase();
-      $("#list").innerHTML = table(["Student", "Section", "Sem 1 passed", "Sem 2 passed", "Sem 2 grade", "Risk", "Level"],
+      $("#list").innerHTML = table(["Student", "Section", "Sem 1 passed", "Sem 2 passed", "Sem 2 grade", "Risk", "Level", "Rules", "Trend", "Change", "Mentor"],
         students.filter(s => s.student.toLowerCase().includes(q)).map(s =>
-          [esc(s.student), esc(s.section), `${s.sem1_approved}/${s.sem1_enrolled}`, `${s.sem2_approved}/${s.sem2_enrolled}`, s.sem2_grade.toFixed(1), s.risk_percent + "%", badge(s.risk_level)]));
+          [esc(s.student), esc(s.section), `${s.sem1_approved}/${s.sem1_enrolled}`, `${s.sem2_approved}/${s.sem2_enrolled}`, s.sem2_grade.toFixed(1), s.risk_percent + "%", badge(s.risk_level), s.n_flags, s.trend, tag(s.change), decided(s.review)]));
     };
     $("#search").oninput = list; list();
     const open = i => { picked = i; page = "Student analysis"; draw(); window.scrollTo(0, 0); };
     document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => open(Number(b.dataset.go)));
     $("#review").onclick = () => open(0);
+    $("#export").onclick = async () => save(await api("export"), "eduguard_class.csv");
   },
   async "Student analysis"() {
     const s = students[picked], a = await api("analyze", values(s));
@@ -79,20 +91,23 @@ const views = {
     $("#body").innerHTML = `<div class="two"><div class="card center"><h3>Current risk</h3>${ring(a)}</div>
       <div class="card"><h3>4-week plan</h3><ul class="plan">${a.plan.map(p => `<li><b>${p.week}:</b> ${esc(p.action)}</li>`).join("") || "<li>Keep the current routine.</li>"}</ul>
       <button id="pdf">Download PDF report</button><p id="code" class="muted"></p></div></div>
+      <div class="two"><div class="card"><h3>Simple checks (no AI)</h3><p class="muted">Plain rules anyone can verify. They run next to the model, not inside it.</p>
+        <ul class="plan">${a.flags.map(f => `<li>${esc(f)}</li>`).join("") || "<li>No rule triggered.</li>"}</ul>
+        <p><b>Trend:</b> ${esc(a.trend)}</p><p><b>${esc(a.signal)}</b></p></div>
+      ${role === "teacher" ? `<div class="card"><h3>Your decision</h3><p class="muted">The model and rules only suggest. The mentor decides what happens next.</p>
+        <p>${s.review ? `Current: ${decided(s.review)} on ${esc(s.review.at)}${s.review.reason ? " - " + esc(s.review.reason) : ""}` : "Not reviewed yet."}</p>
+        <form id="decide" class="stack"><label>Decision<select name="decision"><option>Confirmed</option><option>Dismissed</option></select></label>
+        <label>Reason (optional)<input name="reason" maxlength="300" placeholder="e.g. spoke to the student, family issue"></label><button>Save decision</button></form></div>` : ""}</div>
       <div class="card"><h3>What drives this risk</h3><p class="muted">Red raises risk, green lowers it, compared with a typical student.</p>
       ${a.why.map(w => bar(w.label, 100 * Math.abs(w.value) / max, w.value.toFixed(1), w.value > 0 ? "up" : "down")).join("")}</div>`;
     if (role === "teacher") api("code/" + encodeURIComponent(s.student)).then(r => {
       if ($("#code")) $("#code").textContent = `Student login: ${s.student} / ${r.code}`;
     });
-        $("#pdf").onclick = async () => {
-      const blob = await api("report/" + encodeURIComponent(s.student), values(s));
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = "report-" + s.student + ".pdf";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    $("#pdf").onclick = async () => save(await api("report/" + encodeURIComponent(s.student), values(s)), "report.pdf");
+    if ($("#decide")) $("#decide").onsubmit = async e => {
+      e.preventDefault();
+      await api("review", { student: s.student, ...Object.fromEntries(new FormData(e.target)) });
+      toast("Decision saved"); refresh();
     };
   },
   "What-if simulator"() {
@@ -193,6 +208,8 @@ const views = {
     $("#view").innerHTML = `<div class="card"><h3>Selected model: ${esc(m.name)}</h3>${table(heads, m.table.map(r => heads.map(h => r[h])))}</div>
       <div class="card"><h3>Confusion matrix (test data)</h3>${table(["", "Not flagged", "Flagged"], [["Not at risk", tn, fp], ["At risk", fn, tp]])}
       <p class="muted">Real public data from one institution (UCI 697). Scores may differ at your college.</p></div>
+      <div class="card"><h3>Does it work equally well across ages?</h3>${table(Object.keys(m.groups[0]), m.groups.map(Object.values))}
+      <p class="muted">Age is a model input. If recall or precision differs a lot between groups, treat flags for the weaker group with extra care.</p></div>
       <div class="card"><h3>How much depends on which inputs</h3>${table(Object.keys(m.checks[0]), m.checks.map(Object.values))}</div>`;
   }
 };
@@ -237,3 +254,9 @@ $("#csv").onchange = async e => {
   catch { /* api() already showed the message */ }
 };
 start().catch(showHome);
+
+fetch("/api/stats").then(r => r.json()).then(t => {
+  $("#stRecords").textContent = t.records.toLocaleString();
+  $("#stRecall").textContent = Math.round(100 * t.recall) + "%";
+  $("#stPrecision").textContent = Math.round(100 * t.precision) + "%";
+}).catch(() => {});

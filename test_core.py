@@ -48,3 +48,37 @@ def test_distress_phrases():
         assert assistant.reply(B, text, WEAK) == assistant.SUPPORT, text
     for text in ["how can i improve", "exam tips", "i failed a unit"]:
         assert assistant.reply(B, text, WEAK) != assistant.SUPPORT, text
+
+
+def test_rules_are_independent_of_the_model():
+    assert core.rule_flags(GOOD) == []
+    flags = core.rule_flags(WEAK)
+    assert any("semester 2" in f for f in flags) and any("Tuition" in f for f in flags)
+    assert core.rule_flags({**GOOD, "sem2_enrolled": 0, "sem2_approved": 0})[0].startswith("Not enrolled")
+
+
+def test_agreement_and_change():
+    assert core.agreement("High", 3).startswith("Model and rules agree")
+    assert core.agreement("High", 0).startswith("Model flags")
+    assert core.agreement("Low", 2).startswith("Rules flag")
+    assert core.change({"risk_level": "High", "risk_percent": 80}, {"risk_level": "Low", "risk_percent": 10}) == "New flag"
+    assert core.change({"risk_level": "High", "risk_percent": 80}, {"risk_level": "High", "risk_percent": 60}) == "Rising"
+    assert core.change({"risk_level": "Low", "risk_percent": 5}, None) == ""
+
+
+def test_followups_belong_to_one_class(tmp_path):
+    db = str(tmp_path / "t.db")
+    core.add_followup("S1", "M", "n", "2026-12-20", db, batch=1)
+    assert len(core.followups(db, batch=1)) == 1 and core.followups(db, batch=2).empty
+
+
+def test_roster_persists_and_versions(tmp_path):
+    db = str(tmp_path / "t.db")
+    data = core.sample_class(10)
+    assert core.save_roster(data, db) == 1 and core.save_roster(data, db) == 2
+    assert core.latest_batch(db) == 2 and len(core.load_roster(1, db)) == 10 and core.load_roster(3, db) is None
+
+
+def test_fairness_table_covers_everyone():
+    assert sum(g["Students"] for g in B["groups"]) == 885  # the whole test split
+    assert 0.7 < B["summary"]["recall"] < 0.95
